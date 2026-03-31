@@ -1,50 +1,67 @@
-// Diccionario de usuarios: Email de HubSpot -> Número de Sonetel asignado
 const USER_PHONE_MAP = {
-    "dariksonz1234@gmail.com": "+17792563092", // Reemplaza con tus datos reales
+    "dariksonz1234@gmail.com": "+17792563092",
     "gresiaticonag23@gmail.com": "+19177649324",
     "lucita1905@hotmail.com": "+15126170401",
     "lar19940706@gmail.com": "+13054042084"
 };
 
+// --- FUNCIÓN PARA OBTENER TOKEN AUTOMÁTICAMENTE ---
+async function getSonetelToken() {
+    // Creamos la credencial en formato Base64 (email:password)
+    const auth = Buffer.from(`${process.env.SONETEL_EMAIL}:${process.env.SONETEL_PASSWORD}`).toString('base64');
+    
+    const resp = await fetch('https://api.sonetel.com/oauth/token', {
+        method: 'POST',
+        headers: {
+            'Authorization': `Basic ${auth}`,
+            'Content-Type': 'application/x-www-form-urlencoded'
+        },
+        body: 'grant_type=client_credentials'
+    });
+    
+    const data = await resp.json();
+    return data.access_token;
+}
+
 export default async function handler(req, res) {
     if (req.method !== 'POST') return res.status(405).json({ error: "Method not allowed" });
 
     const { toNumber, userEmail } = req.body;
-
-    // 1. Validar si el usuario tiene un número asignado
     const sonetelCallerId = USER_PHONE_MAP[userEmail];
 
     if (!sonetelCallerId) {
         return res.status(403).json({ 
             success: false, 
-            error: `El usuario ${userEmail} no tiene un número de Sonetel configurado.` 
+            error: `Usuario ${userEmail} no autorizado.` 
         });
     }
 
     try {
-        // 2. Llamada a la API de Sonetel (Call-back)
+        // 1. Obtenemos un token fresco antes de llamar
+        const token = await getSonetelToken();
+
+        // 2. Ejecutamos la llamada
         const response = await fetch('https://api.sonetel.com/make-calls/call/call-back', {
             method: 'POST',
             headers: {
-                'Authorization': `Bearer ${process.env.SONETEL_TOKEN}`, // Configura esto en Vercel Env Variables
+                'Authorization': `Bearer ${token}`,
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify({
-                call1: "app",      // Hace sonar la app de Sonetel del compañero
-                call2: toNumber,   // El cliente en USA
-                show2: sonetelCallerId // El número virtual de ese compañero
+                call1: "app", 
+                call2: toNumber, 
+                show2: sonetelCallerId
             })
         });
-
-        const data = await response.json();
 
         if (response.ok) {
             return res.status(200).json({ success: true });
         } else {
-            return res.status(500).json({ success: false, error: data.message || "Error en Sonetel" });
+            const errorData = await response.json();
+            return res.status(500).json({ success: false, error: errorData.message || "Error en Sonetel" });
         }
 
     } catch (error) {
-        return res.status(500).json({ success: false, error: "Error de servidor" });
+        return res.status(500).json({ success: false, error: "Error de conexión con el servidor" });
     }
 }
